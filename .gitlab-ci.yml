@@ -1,0 +1,55 @@
+stages:
+  - build
+  - push
+  - deploy
+
+variables:
+  # Configure these variables in your GitLab CI/CD settings
+  # AWS_ACCESS_KEY_ID
+  # AWS_SECRET_ACCESS_KEY
+  # AWS_REGION
+  # S3_BUCKET (for terraform state, if automated terraform run is desired, but task asks for app deployment mostly)
+  # For Deployment:
+  APP_NAME: "ecs-demo-app"
+  DOCKER_IMAGE: $ECR_REPOSITORY_URL:$CI_COMMIT_SHORT_SHA
+
+image: docker:latest
+
+services:
+  - docker:dind
+
+before_script:
+  - apk add --no-cache py3-pip python3 curl aws-cli
+  # Install Terraform if needed for infrastructure updates in CI, but task focuses on app deployment.
+  # We assume infrastructure is provisioned or output variables are known.
+  # For this pipeline, we will reference resources by name convention or assume ECR URL is set.
+  # Ideally, we fetch ECR URL from Terraform output or variable.
+
+build:
+  stage: build
+  script:
+    - echo "Building Docker image..."
+    - docker build -t $APP_NAME .
+    - echo "Build complete."
+
+push:
+  stage: push
+  needs: [build]
+  script:
+    - echo "Pushing to ECR..."
+    # Login to ECR
+    - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REPOSITORY_URL
+    # Tag and Push
+    - docker tag $APP_NAME:latest $ECR_REPOSITORY_URL:latest
+    - docker tag $APP_NAME:latest $ECR_REPOSITORY_URL:$CI_COMMIT_SHORT_SHA
+    - docker push $ECR_REPOSITORY_URL:latest
+    - docker push $ECR_REPOSITORY_URL:$CI_COMMIT_SHORT_SHA
+
+deploy:
+  stage: deploy
+  needs: [push]
+  script:
+    - echo "Updating ECS Service..."
+    # Force new deployment with new image
+    - aws ecs update-service --cluster ${APP_NAME}-cluster --service ${APP_NAME}-service --force-new-deployment --region $AWS_REGION
+    - echo "Deployment triggered."
